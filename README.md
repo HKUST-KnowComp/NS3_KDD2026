@@ -24,3 +24,36 @@ poetry update --lock
 ```
 
 Currently, we don't track the `poetry.lock` file in the early development stage
+
+## Functionality 
+
+### Query language and benchmark
+1. Tree Form queries (BetaE benchmark, EFO1 benchmark)
+2. EFO1 queires (Real EFO1 benchmark)
+2. EFOk queires ( EFOk-CQA benchmark)
+
+Support sample queries from EFOk query language.
+
+## Neural complex query answering models
+
+### Nueral Search models
+1. CQA (Beam and Learning)
+2. QTO
+3. FIT
+
+### GNN models
+1. LMPNN
+
+
+### Embedding models
+1. BetaE
+2. LogicE
+3. ConE
+4. FuzzQE
+5. WFRE
+
+
+
+
+
+
