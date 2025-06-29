@@ -217,7 +217,7 @@ class PyGAADataset:
             )
             easy_answer_list = query.easy_answer_list
             hard_answer_list = query.hard_answer_list
-            ans_key = '_'.join(query.free_variable_dict.keys())
+            ans_key = '_'.join(sorted(query.free_variable_dict.keys()))
             lstr_datalist = []
             for i, (easy_answer, hard_answer) in enumerate(
                 zip(easy_answer_list, hard_answer_list)

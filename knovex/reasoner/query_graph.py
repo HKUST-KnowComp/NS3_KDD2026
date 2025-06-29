@@ -222,6 +222,7 @@ class ConjQueryGraph(nx.MultiGraph):
         self.edge_index = data_list[0].edge_index
         self.edge_attr = torch.stack([data.edge_attr for data in data_list], dim=0)
         self.nodes = batch_query[0][0].x # [batch * nodes, attr]
+        self.preserved_edges = torch.ones(self.edge_index.shape[1]) == 1 
         self.name2node, self.node2name = {}, {}
         self.node2count = {'s':[], 'e':[], 'f':[]}
         self.leaf_nodes = {}
@@ -237,7 +238,8 @@ class ConjQueryGraph(nx.MultiGraph):
             self.node2name[id_node] = f'{node_key}{len(self.node2count[node_key])+1}'
             self.name2node[f'{node_key}{len(self.node2count[node_key])+1}'] = id_node
             self.node2count[node_key].append(id_node)
-
+        
+        self.cache = {}
         self.var_domain = {}
         self.var_assign = {}
     
@@ -321,15 +323,20 @@ class ConjQueryGraph(nx.MultiGraph):
 
 
     def transform_f2e(self, preserve_f_nodes):
-        todo_f_nodes = {id_node:node_name for id_node, node_name in self.node2name.items() if id_node not in preserve_f_nodes and 'f' in node_name}
+        # 获取存在的节点
+        preserved_start_nodes = self.edge_index[0, self.preserved_edges].tolist()
+        preserved_end_nodes = self.edge_index[1, self.preserved_edges].tolist()
+
+        existed_nodes = set(preserved_start_nodes).union(preserved_end_nodes)        
+        todo_id_nodes = {id_node for id_node in existed_nodes if id_node not in preserve_f_nodes and 'f' in self.node2name[id_node]}
         f2e = {}
-        for todo_id_node, todo_f_node in todo_f_nodes.items():
+        for todo_id_node in todo_id_nodes:
+            todo_name_node = self.node2name[todo_id_node]
             self.node_index[todo_id_node] = 1
             new_node_name = f'e{(self.node_index == 1).sum().item()}'
-            self.lstr = self.lstr.replace(todo_f_node, new_node_name)
-            f2e[todo_f_node] = new_node_name
+            self.lstr = self.lstr.replace(todo_name_node, new_node_name)
+            f2e[todo_name_node] = new_node_name
             self.node2name[todo_id_node] = new_node_name
-
         # self.ordering_e = self.get_ordering_e_short_path(target_node_f)
 
         return f2e
@@ -338,20 +345,23 @@ class ConjQueryGraph(nx.MultiGraph):
         """
         Find a leaf node with least possible candidate. The now-asking variable is first.
         """
+        self.leaf_nodes = {}
         node2adjacency = defaultdict(set)
         for i in range(self.edge_index.shape[1]):
-            node2adjacency[self.edge_index[0][i].item()].add(self.edge_index[1][i].item())
+            if self.preserved_edges[i]:
+                node2adjacency[self.edge_index[0][i].item()].add(self.edge_index[1][i].item())
 
         for node in node2adjacency:
-            if len(node2adjacency[node]) == 1:
+            if len(node2adjacency[node]) == 1 and node != node2adjacency[node]:
                 self.leaf_nodes[node] = node2adjacency[node]
         return len(self.leaf_nodes) > 0
     
     def get_ordering4f(self, free_node):
         node2adjacency = defaultdict(set)
         for i in range(self.edge_index.shape[1]):
-            node2adjacency[self.edge_index[0][i].item()].add(self.edge_index[1][i].item())
-        ordering_e, unobserved_e = [],  torch.nonzero(self.node_index == 1, as_tuple=True)[0].tolist()
+            if self.preserved_edges[i]:
+                node2adjacency[self.edge_index[0][i].item()].add(self.edge_index[1][i].item())
+        ordering_e, unobserved_e = [], self.get_cur_nodes(node_type=1).difference({free_node})
         cur_node = free_node
         while len(unobserved_e) > 0:
             next_node = list(node2adjacency[cur_node].intersection(unobserved_e))[0]
@@ -360,19 +370,44 @@ class ConjQueryGraph(nx.MultiGraph):
             cur_node = next_node
 
         return ordering_e
-    
-    def merge_nodes(self, selected_fs, name_merged_node, joint_indices):
+
+    def get_cur_nodes(self, node_type=-1):
+        heads, tails = self.edge_index[:, self.preserved_edges].tolist()
+        cur_nodes = set(heads).intersection(set(tails))
+        if node_type >= 0:
+            return {node for node in cur_nodes if self.node_index[node].item() == node_type}
+        else:
+            return cur_nodes
+
+
+    def add_merged_node(self, name_merged_node, joint_indices):
         # We add a new F node to represent the joint node and 
         # change the nodes involved in selected_fs as this new node in each edge.
-        id_selected_fs = [self.name2node[name_f] for name_f in selected_fs]
-        self.node_index = torch.cat([self.node_index, torch.tensor([2])])
-        self.node2name[len(self.node_index)] = name_merged_node
-        self.name2node[name_merged_node] = len(self.node_index)
+        if 'old_edge_index' not in self.cache:
+            self.cache['old_edge_index'] = self.edge_index.clone()
+        if 'node2name' not in self.cache:
+            self.cache['node2name'] = deepcopy(self.node2name)
+
+        name_merged_fs = set(name_merged_node.split('_'))
+        self.node_index = torch.cat([self.node_index, torch.tensor([2])]) 
+        self.node2name[len(self.node_index) - 1] = name_merged_node
+        self.name2node[name_merged_node] = len(self.node_index) - 1
 
         for id_edge in range(self.edge_index.shape[1]):
-            if self.edge_index[0][id_edge].item() in id_selected_fs:
-                self.edge_index[0][id_edge] = len(self.node_index) - 1
-            if self.edge_index[1][id_edge].item() in id_selected_fs:
+            head, tail = self.edge_index[:, id_edge].tolist()
+            if set(self.node2name[head].split('_')).issubset(name_merged_fs): # if the head is merged, repleace it
+                self.edge_index[0, id_edge] = len(self.node_index) - 1
+            if set(self.node2name[tail].split('_')).issubset(name_merged_fs):
                 self.edge_index[1][id_edge] = len(self.node_index) - 1
 
-        self.var_assign[len(self.node_index) - 1] = joint_indices
+        self.var_assign[len(self.node_index) - 1] = joint_indices.unsqueeze(0)
+    
+    def find_sub_id(self, id_ht, id_edge):
+        if 'old_edge_index' not in self.cache: # Don't have merged node
+            return -1, self.edge_index[id_ht, id_edge].item()
+        old_id_node = self.cache['old_edge_index'][id_ht, id_edge].item()
+        name_merged_node = self.node2name[len(self.name2node)-1]
+        for sub_id, name_f in enumerate(name_merged_node.split('_')):
+            if name_f == self.node2name[old_id_node]:
+                return sub_id, old_id_node
+        return -1, self.edge_index[id_ht, id_edge].item()

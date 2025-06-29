@@ -2,6 +2,7 @@ import argparse
 import os.path as osp
 from collections import defaultdict
 from copy import deepcopy
+import copy
 
 import torch
 import json
@@ -68,7 +69,7 @@ def ranking2metrics(ranking, easy_ans, hard_ans, ranking_device):
         (cur_ranking <= 10).to(torch.float)).item()
     return mrr, h1, h3, h10
 
-def compute_single_evaluation(fof, batch_ans_tensor, n_entity, eval_device):
+def compute_single_evaluation(fof, batch_ans_tensor, n_entity, eval_device, var_domain):
     argsort = torch.argsort(batch_ans_tensor, dim=-1, descending=True)
     ranking = argsort.clone().to(torch.float).to(eval_device)
     ranking = ranking.scatter_(2, argsort, torch.arange(n_entity).to(torch.float).
@@ -98,7 +99,7 @@ def compute_single_evaluation(fof, batch_ans_tensor, n_entity, eval_device):
     else:
         with torch.no_grad():
             three_marginal_logs, two_marginal_logs, one_marginal_logs, no_marginal_logs = evaluate_batch_joint(
-                ranking, easy_answer_list, hard_answer_list, eval_device, f_str)
+                ranking, easy_answer_list, hard_answer_list, eval_device, f_str, var_domain)
             return three_marginal_logs, two_marginal_logs, one_marginal_logs, no_marginal_logs
 
 def evaluate_batch_joint(final_ranking, easy_ans_list, hard_ans_list, device, f_str, var_domain=None):
@@ -299,14 +300,15 @@ if __name__ == "__main__":
         formula_id = row['formula_id']
         # if i > args.end or i < args.start:
         #     continue
-        if not row.cyclic :
+        if  row.f_num == 1:
             continue
         formula = row['formula']
         # data_path = osp.join(configure['data']['data_folder'], f'test_type{i:04d}_EFOX_qaa.json')
         formula_path = osp.join(args.data_folder, f'FB15K-237-EFOX-final/test_{formula_id}_EFOX_qaa.json')
+        # formula_path = osp.join(args.data_folder, f'KG/FB15K-237/test_{formula_id}_EFO3-small_qaa.json')
+
         # formula_path = osp.join(args.data_folder, f'FB15K-237-EFOX-final/test_{formula_id}_EFO3-small_qaa.json')
-        eval_batch = 10
-        batch_size = 32
+        batch_size = 64
         if not osp.exists(formula_path):
             print(f'Warnings,{formula_path} not exists!')
             continue
@@ -326,14 +328,14 @@ if __name__ == "__main__":
         all_three_log, all_two_log, all_one_log, all_no_log = defaultdict(float), defaultdict(float), defaultdict(float), defaultdict(float)
         for batch_query in tqdm(dataloader):
             torch.cuda.empty_cache()    
-            for i in range(batch_size):
-                ans = NS_model.forward(batch_query)
+            with torch.no_grad():
+                results, logs = NS_model.forward(batch_query)
+                batch_ans_tensor = results['margical_values'] # batch_size * X * n_entity
                 # ans = solve_EFOX(fof.formula_list[0], relation_matrix_list, args.c_norm, args.e_norm, query_index,
                 #                      cuda_device, args.max, args.max_total)  # ans shape is [X * n_entity], X is number of free variable
-                batch_ans_list.append(ans)
+                # batch_ans_list.append(ans)
 
-            batch_ans_tensor = torch.stack(batch_ans_list, dim=0)  # batch_size * X * n_entity
-            three_log, log, one_log, nol_log = compute_single_evaluation(batch_query, batch_ans_tensor, NS_model.n_entity, NS_model.device)
+            three_log, log, one_log, nol_log = compute_single_evaluation(batch_query, batch_ans_tensor, train_kg.num_entities, NS_model.device, results['var_domain'])
             batch_ans_list = []
             del batch_ans_tensor
             for metric in log:

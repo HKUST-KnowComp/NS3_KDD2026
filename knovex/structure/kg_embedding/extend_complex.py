@@ -125,7 +125,8 @@ class ExComplEx(KnowledgeGraphEmbedding, nn.Module):
 
     def get_ex_relation_emb(self, relation_id_or_tensor, inv=False):
         device = self.embeddings[0].weight.device
-        rel_id = torch.tensor(relation_id_or_tensor, device=device)
+        # rel_id = torch.tensor(relation_id_or_tensor, device=device)
+        rel_id = relation_id_or_tensor.to(device)
         if inv:
             pair_id = torch.div(rel_id, 2, rounding_mode='floor')
             origin_modulo_id = torch.remainder(rel_id, 2)
@@ -137,7 +138,8 @@ class ExComplEx(KnowledgeGraphEmbedding, nn.Module):
 
     def get_relation_emb(self, relation_id_or_tensor, inv=False):
         device = self.embeddings[0].weight.device
-        rel_id = torch.tensor(relation_id_or_tensor, device=device)
+        # rel_id = torch.tensor(relation_id_or_tensor, device=device)
+        rel_id = relation_id_or_tensor.to(device)
         if inv:
             pair_id = torch.div(rel_id, 2, rounding_mode='floor')
             origin_modulo_id = torch.remainder(rel_id, 2)
@@ -149,7 +151,8 @@ class ExComplEx(KnowledgeGraphEmbedding, nn.Module):
 
     def get_entity_emb(self, entity_id_or_tensor):
         device = self.embeddings[0].weight.device
-        ent_id = torch.tensor(entity_id_or_tensor, device=device)
+        ent_id = entity_id_or_tensor.to(device)
+        # ent_id = torch.tensor(entity_id_or_tensor, device=device)
         return self.embeddings[0](ent_id)
 
     def entity_pair_scoring(self, emb1, emb2):

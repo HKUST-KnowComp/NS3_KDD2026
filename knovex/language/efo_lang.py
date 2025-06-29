@@ -1084,7 +1084,9 @@ class ConjunctiveQuery(EFOQuery):
             # node_id
             term_name_to_node_id = {}
             node_id_to_term = {}
-            for i, (term_name, term) in enumerate(self.term_dict.items()):
+            sorted_term = sorted(self.term_dict.keys())
+            for i, term_name in enumerate(sorted_term):
+                term = self.term_dict[term_name]
                 term_name_to_node_id[term_name] = i
                 node_id_to_term[i] = term
                 if term.label == Term.CONSTANT:
