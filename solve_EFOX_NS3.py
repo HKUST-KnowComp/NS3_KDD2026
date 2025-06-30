@@ -24,7 +24,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--sleep", type=int, default=0)
 parser.add_argument("--ckpt", type=str, default='/home/wzfei/code/KGRRlib/ckpt/FB15k-237/FIT/torch_0.01_0.001.ckpt')
 parser.add_argument("--batch_size", type=int, default=10)
-parser.add_argument("--cuda", type=int, default=1)
+parser.add_argument("--cuda", type=int, default=0)
 parser.add_argument("--data_folder", type=str, default='/home/wzfei/code/KGRRlib/data')
 parser.add_argument("--mode", type=str, default='test', choices=['valid', 'test'])
 parser.add_argument("--e_norm", type=str, default='Godel', choices=['Godel', 'product'])
@@ -300,15 +300,15 @@ if __name__ == "__main__":
         formula_id = row['formula_id']
         # if i > args.end or i < args.start:
         #     continue
-        if  row.f_num == 1:
-            continue
+        # if  i < 7:
+        #     continue
         formula = row['formula']
         # data_path = osp.join(configure['data']['data_folder'], f'test_type{i:04d}_EFOX_qaa.json')
-        formula_path = osp.join(args.data_folder, f'FB15K-237-EFOX-final/test_{formula_id}_EFOX_qaa.json')
-        # formula_path = osp.join(args.data_folder, f'KG/FB15K-237/test_{formula_id}_EFO3-small_qaa.json')
+        # formula_path = osp.join(args.data_folder, f'FB15K-237-EFOX-final/test_{formula_id}_EFOX_qaa.json')
+        formula_path = osp.join(args.data_folder, f'KG/FB15K-237/test_{formula_id}_EFO3-small_qaa.json')
 
         # formula_path = osp.join(args.data_folder, f'FB15K-237-EFOX-final/test_{formula_id}_EFO3-small_qaa.json')
-        batch_size = 64
+        batch_size = 32
         if not osp.exists(formula_path):
             print(f'Warnings,{formula_path} not exists!')
             continue
@@ -326,10 +326,11 @@ if __name__ == "__main__":
         )
         batch_ans_list, metric = [], {}
         all_three_log, all_two_log, all_one_log, all_no_log = defaultdict(float), defaultdict(float), defaultdict(float), defaultdict(float)
+        all_joint_log_marginal, all_joint_log= defaultdict(float), defaultdict(float)
         for batch_query in tqdm(dataloader):
             torch.cuda.empty_cache()    
             with torch.no_grad():
-                results, logs = NS_model.forward(batch_query)
+                results, logs = NS_model.forward(batch_query, is_joint=True)
                 batch_ans_tensor = results['margical_values'] # batch_size * X * n_entity
                 # ans = solve_EFOX(fof.formula_list[0], relation_matrix_list, args.c_norm, args.e_norm, query_index,
                 #                      cuda_device, args.max, args.max_total)  # ans shape is [X * n_entity], X is number of free variable
@@ -346,13 +347,27 @@ if __name__ == "__main__":
                 all_one_log[metric] += one_log[metric]
             for metric in nol_log:
                 all_no_log[metric] += nol_log[metric]
-
+            for metric in logs['marginal_log']:
+                all_joint_log_marginal[metric] += logs['marginal_log'][metric]
+            for metric in logs['joint_log']:
+                all_joint_log[metric] += logs['joint_log'][metric]
         print(all_three_log)
         print(all_two_log)
         print(all_one_log)
         print(all_no_log)
-        # joint_metrics = ['MRR', 'HITS1', 'HITS3', 'HITS10']
-        # for joint_metric in joint_metrics:
-        #     sum_metric = all_three_log[joint_metric] + all_two_log[joint_metric] + all_one_log[joint_metric] + all_no_log[joint_metric] 
-        #     sum_queries = all_three_log['num_queries'] + all_two_log['num_queries'] + all_one_log['num_queries'] + all_no_log['num_queries'] 
-        #     print(joint_metric, sum_metric / sum_queries)
+        print(all_joint_log_marginal)
+        print(all_joint_log)
+        joint_metrics = ['MRR', 'HITS1', 'HITS3', 'HITS10', 'mrr', 'h1', 'h3', 'h10']
+        for joint_metric in joint_metrics:
+            if joint_metric in all_three_log:
+                sum_metric = all_three_log[joint_metric] + all_two_log[joint_metric] + all_one_log[joint_metric] + all_no_log[joint_metric] 
+                sum_queries = all_three_log['num_queries'] + all_two_log['num_queries'] + all_one_log['num_queries'] + all_no_log['num_queries'] 
+                print(joint_metric, sum_metric / sum_queries)
+
+        for key in  all_joint_log_marginal:
+            if key in joint_metrics:
+                print(key, all_joint_log_marginal[key] / all_joint_log_marginal['num_queries'])        
+
+        for key in  all_joint_log:
+            if key in joint_metrics:
+                print(key, all_joint_log[key] / all_joint_log['num_queries'])

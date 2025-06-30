@@ -49,45 +49,6 @@ def batch_matmul(A, B):
         raise ValueError("Input tensors must be 2D or 3D.")
 
 
-def compute_metrics(B_i, joint_node_F, joint_indices, joint_values, joint_log):
-            preidct_tuples = joint_indices.transpose(-1,-2).tolist()
-            sorted_value, ranking2id = torch.sort(joint_values, descending=True)
-            id2ranking = torch.argsort(ranking2id, dim=-1, descending=False)
-
-            easy_answer_ranks = []
-            answer_list = self.formula.easy_answer_list[B_i][joint_node_F] +  self.formula.hard_answer_list[B_i][joint_node_F]
-            for joint_easy_ans in answer_list:
-                if joint_easy_ans in preidct_tuples:
-                    easy_ans_id = preidct_tuples.index(joint_easy_ans)
-                    easy_ans_rank = id2ranking[easy_ans_id]
-                else:
-                    easy_ans_rank = torch.tensor(sorted_value.shape[-1], device=sorted_value.device)
-                easy_answer_ranks.append(easy_ans_rank)
-            if len(easy_answer_ranks) > 0:
-                easy_answer_rank_tensor = torch.stack(easy_answer_ranks, dim=-1)
-            hard_answer_ranks = []
-            for joint_ans in self.formula.hard_answer_list[B_i][joint_node_F]:
-                if joint_ans in preidct_tuples:
-                    ans_id = preidct_tuples.index(joint_ans)
-                    ans_rank = id2ranking[ans_id]
-                    if len(easy_answer_ranks) > 0:
-                        ans_rank -= (ans_rank > easy_answer_rank_tensor).sum()
-                else:
-                    ans_rank = torch.tensor(sorted_value.shape[-1], device=sorted_value.device)
-                hard_answer_ranks.append(ans_rank)
-            hard_answer_rank_tensor = torch.stack(hard_answer_ranks) + 1
-            mrr = torch.mean((1 / hard_answer_rank_tensor).to(torch.float)).item()
-            h1 = torch.mean((hard_answer_rank_tensor <= 1).to(torch.float)).item()
-            h3 = torch.mean((hard_answer_rank_tensor <= 3).to(torch.float)).item()
-            h10 = torch.mean((hard_answer_rank_tensor <= 10).to(torch.float)).item()
-            joint_log['mrr'] += mrr
-            joint_log['h1'] += h1
-            joint_log['h3'] += h3
-            joint_log['h10'] += h10
-            joint_log['num_queries'] += 1
-
-            return joint_log
-
 
 # Configuration for different datasets
 DATASET_CONFIGS = {
@@ -324,7 +285,8 @@ class NS3(nn.Module, Reasoner):
         Raises:
             RuntimeError: If query graph processing fails
         """
-        results, logs = {}, {}
+        results, logs, joint_log = {}, {}, defaultdict(float)
+
         if True:
             # Convert batch to query graph
             qg = ConjQueryGraph(batch)
@@ -354,11 +316,13 @@ class NS3(nn.Module, Reasoner):
 
             if is_joint:
                 # Compute joint indices and values
-                joint_index_list, joint_values_list, joint_log = self.infer_EFOK(batch, qg, nodef2scores)
+                joint_index_list, joint_values_list, joint_log = self.infer_EFOK(batch, qg, nodef2scores, joint_log)
                 results['joint_values'] = joint_values_list
                 results['joint_indices'] = joint_index_list
 
 
+            logs['marginal_log'] = marginal_log
+            logs['joint_log'] = joint_log
 
             
             return results, logs
@@ -515,7 +479,7 @@ class NS3(nn.Module, Reasoner):
 
         return None, clamp_batch_prob
 
-    def get_node_embedding(self, qg: ConjQueryGraph, id_ht: int, id_cur_edge) -> torch.Tensor:
+    def get_node_emb(self, qg: ConjQueryGraph, id_ht: int, id_cur_edge) -> torch.Tensor:
         """Get embedding for a node in the query graph.
         
         Args:
@@ -576,12 +540,12 @@ class NS3(nn.Module, Reasoner):
             # Get embeddings
             rel_emb = self.ex_nbp.get_relation_emb(cur_edge_attr[:, 0], is_inv) # (B,d), where (1,d) if B = 1
 
-            head_emb = self.get_node_embedding(qg, 0, id_selected_edge)
-            tail_emb = self.get_node_embedding(qg, 1, id_selected_edge)
+            head_emb = self.get_node_emb(qg, 0, id_selected_edge)
+            tail_emb = self.get_node_emb(qg, 1, id_selected_edge)
                 # Compute scores
             estimated_tail_emb = self.ex_nbp.estimate_tail_emb(head_emb, rel_emb)
-            logits = batch_matmul(tail_emb, estimated_tail_emb.unsqueeze(-1)).squeeze()
-            
+            logits = torch.bmm(tail_emb, estimated_tail_emb.unsqueeze(-1)).squeeze(-1)             
+            # logits = batch_matmul(tail_emb, estimated_tail_emb.unsqueeze(-1)).squeeze()
             # Handle batch size 1 case
             if len(logits.shape) == 1:
                 logits = logits.unsqueeze(0)
@@ -616,12 +580,14 @@ class NS3(nn.Module, Reasoner):
             loop_node = cur_edge_index[0].item()
 
             rel_emb = self.ex_nbp.get_relation_emb(cur_edge_attr[:, 0]) # is_inv is not necessary
-            head_emb = self.get_node_embedding(qg, 0, id_loop_edge)
-            tail_emb = self.get_node_embedding(qg, 1, id_loop_edge)
+            head_emb = self.get_node_emb(qg, 0, id_loop_edge)
+            tail_emb = self.get_node_emb(qg, 1, id_loop_edge)
             emb_t = self.ex_nbp.estimate_tail_emb(head_emb, rel_emb.unsqueeze(-2))
             logits = self.ex_nbp.entity_pair_scoring(emb_t, tail_emb)
             _, atomic_truth_values = self.scaling_v_tail_prob(id_loop_edge, cur_edge_index, cur_edge_attr, qg, logits)
 
+            if torch.all(cur_edge_attr[:,1]).item():
+                atomic_truth_values = 1 - atomic_truth_values
             #Update fuzzy vectors
             node2fuzzy_vec[loop_node] = tnorm.conjunction(node2fuzzy_vec[loop_node], atomic_truth_values)
 
@@ -662,12 +628,11 @@ class NS3(nn.Module, Reasoner):
             # Get edge data
             cur_edge_index = qg.edge_index[:, id_selected_edge]
             cur_edge_attr = qg.edge_attr[:, id_selected_edge, :]
-            is_inv = cur_edge_index[1].item() == leaf_node
             
             # Get embeddings
-            rel_emb = self.ex_nbp.get_relation_emb(cur_edge_attr[:, 0], is_inv)
-            head_emb = self.get_node_embedding(qg, 0, id_selected_edge)
-            tail_emb = self.get_node_embedding(qg, 1, id_selected_edge)
+            rel_emb = self.ex_nbp.get_relation_emb(cur_edge_attr[:, 0])
+            head_emb = self.get_node_emb(qg, 0, id_selected_edge)
+            tail_emb = self.get_node_emb(qg, 1, id_selected_edge)
             
             # Compute truth values
             emb_t = self.ex_nbp.estimate_tail_emb(head_emb, rel_emb.unsqueeze(-2))
@@ -744,8 +709,8 @@ class NS3(nn.Module, Reasoner):
                 
                 # Get embeddings
                 rel_emb = self.ex_nbp.get_relation_emb(cur_edge_attr[:, 0], is_inv)
-                head_emb = self.get_node_embedding(qg, 0, id_cur_edge)
-                tail_emb = self.get_node_embedding(qg, 1, id_cur_edge)
+                head_emb = self.get_node_emb(qg, 0, id_cur_edge)
+                tail_emb = self.get_node_emb(qg, 1, id_cur_edge)
                 
 
                 # head_emb = self.ex_nbp.get_entity_emb(qg.var_domain[id_node_e]['ranking2entity'])
@@ -855,7 +820,6 @@ class NS3(nn.Module, Reasoner):
         # Remove leaf nodes
         # AS for the remaining cyclic 
 
-        #TODO: Support the joint node!
         tnorm = ProductTNorm()
 
         emb_dict, score_dict = defaultdict(list), {}
@@ -1005,11 +969,10 @@ class NS3(nn.Module, Reasoner):
         return new_joint_node_F, updated_joint_indices
 
 
-    def infer_EFOK(self, batch,  qg, nodef2scores):
+    def infer_EFOK(self, batch,  qg, nodef2scores, joint_log):
         # joint solve EFOK query. first deterimne the joint domains and judge the joint ranking.
 
         marginal_f_values = torch.stack(list(nodef2scores.values()), dim=-2)
-        joint_log = defaultdict(float)
         joint_indices_list, joint_values_list = [], []
         for B_i in range(qg.batch_size):
             cur_nodef2values = {cur_node:values[B_i] for cur_node, values in nodef2scores.items()}
@@ -1036,7 +999,7 @@ class NS3(nn.Module, Reasoner):
                 f2e = marginal_qg_i.transform_f2e([id_merged_node])
                 joint_values = self.infer_EFO1_NLISA(marginal_qg_i, id_merged_node)
 
-                cur_nodef2values[id_merged_node] = joint_values
+                cur_nodef2values[id_merged_node] = joint_values[0]
                 if step < marginal_f_values.shape[1] - 1:
                     name_merged_node, joint_indices = self.update_joint_indices(B_i, qg_i, id_merged_node, marginal_qg_i, cur_nodef2values)
                     # selected_f_sets = {int(fi[1:])-1 for fi in joint_node_F.split('_')}
@@ -1066,11 +1029,11 @@ class NS3(nn.Module, Reasoner):
 
     def compute_metrics(self, batch, B_i, joint_node_F, joint_indices, joint_values, joint_log):
         preidct_tuples = joint_indices.transpose(-1,-2).tolist()
-        sorted_value, ranking2id = torch.sort(joint_values, descending=True)
+        sorted_value, ranking2id = torch.sort(joint_values[0], descending=True)
         id2ranking = torch.argsort(ranking2id, dim=-1, descending=False)
 
         easy_answer_ranks = []
-        answer_list = torch.cat([batch[1][B_i], batch[2][B_i]], dim=0)
+        answer_list = torch.cat([batch[1][B_i], batch[2][B_i]], dim=0).tolist()
         for joint_easy_ans in answer_list:
             if joint_easy_ans in preidct_tuples:
                 easy_ans_id = preidct_tuples.index(joint_easy_ans)
@@ -1081,7 +1044,7 @@ class NS3(nn.Module, Reasoner):
         if len(easy_answer_ranks) > 0:
             easy_answer_rank_tensor = torch.stack(easy_answer_ranks, dim=-1)
         hard_answer_ranks = []
-        for joint_ans in batch[2][B_i]:
+        for joint_ans in batch[2][B_i].tolist():
             if joint_ans in preidct_tuples:
                 ans_id = preidct_tuples.index(joint_ans)
                 ans_rank = id2ranking[ans_id]

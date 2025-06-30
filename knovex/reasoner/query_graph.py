@@ -345,15 +345,18 @@ class ConjQueryGraph(nx.MultiGraph):
         """
         Find a leaf node with least possible candidate. The now-asking variable is first.
         """
-        self.leaf_nodes = {}
+        self.leaf_nodes, leaf_f_nodes = {}, {} # Makr sure existential leaf node is first
         node2adjacency = defaultdict(set)
         for i in range(self.edge_index.shape[1]):
             if self.preserved_edges[i]:
                 node2adjacency[self.edge_index[0][i].item()].add(self.edge_index[1][i].item())
-
         for node in node2adjacency:
             if len(node2adjacency[node]) == 1 and node != node2adjacency[node]:
-                self.leaf_nodes[node] = node2adjacency[node]
+                if self.node_index[node].item() == 1:
+                    self.leaf_nodes[node] = node2adjacency[node]
+                elif self.node_index[node].item() == 2:
+                        leaf_f_nodes[node] = node2adjacency[node]
+        self.leaf_nodes.update(leaf_f_nodes)
         return len(self.leaf_nodes) > 0
     
     def get_ordering4f(self, free_node):
