@@ -24,7 +24,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--sleep", type=int, default=0)
 parser.add_argument("--ckpt", type=str, default='/home/wzfei/code/KGRRlib/ckpt/FB15k-237/FIT/torch_0.01_0.001.ckpt')
 parser.add_argument("--batch_size", type=int, default=10)
-parser.add_argument("--cuda", type=int, default=0)
+parser.add_argument("--cuda", type=int, default=1)
 parser.add_argument("--data_folder", type=str, default='/home/wzfei/code/KGRRlib/data')
 parser.add_argument("--mode", type=str, default='test', choices=['valid', 'test'])
 parser.add_argument("--e_norm", type=str, default='Godel', choices=['Godel', 'product'])
@@ -300,8 +300,8 @@ if __name__ == "__main__":
         formula_id = row['formula_id']
         # if i > args.end or i < args.start:
         #     continue
-        # if  i < 7:
-        #     continue
+        if  i < 5:
+            continue
         formula = row['formula']
         # data_path = osp.join(configure['data']['data_folder'], f'test_type{i:04d}_EFOX_qaa.json')
         # formula_path = osp.join(args.data_folder, f'FB15K-237-EFOX-final/test_{formula_id}_EFOX_qaa.json')

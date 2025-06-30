@@ -533,51 +533,35 @@ class NS3(nn.Module, Reasoner):
             if qg.preserved_edges[id_edge] and (constant_nodes.intersection(qg.edge_index[:,id_edge].tolist()))
         ]
 
-        for id_selected_edge in ids_selected_edge[: len(ids_selected_edge) // 2]:
-            cur_edge_index = qg.edge_index[:, id_selected_edge]
-            cur_edge_attr = qg.edge_attr[:, id_selected_edge, :]
+        for id_cur_edge in ids_selected_edge[: len(ids_selected_edge) // 2]:
+            cur_edge_index = qg.edge_index[:, id_cur_edge]
+            cur_edge_attr = qg.edge_attr[:, id_cur_edge, :]
             is_inv = qg.node_index[cur_edge_index[1]].item() == 0             
             # Get embeddings
-            rel_emb = self.ex_nbp.get_relation_emb(cur_edge_attr[:, 0], is_inv) # (B,d), where (1,d) if B = 1
-
-            head_emb = self.get_node_emb(qg, 0, id_selected_edge)
-            tail_emb = self.get_node_emb(qg, 1, id_selected_edge)
+            rel_emb = self.ex_nbp.get_relation_emb(cur_edge_attr[:, 0], is_inv) # (B,d), where (1,d) if B = 1.
+            if is_inv: # Inverse edge ensure the constant node is head node.
+                head_emb, tail_emb = self.get_node_emb(qg, 1, id_cur_edge),  self.get_node_emb(qg, 0, id_cur_edge)
+            else:
+                head_emb, tail_emb = self.get_node_emb(qg, 0, id_cur_edge),  self.get_node_emb(qg, 1, id_cur_edge)
                 # Compute scores
             estimated_tail_emb = self.ex_nbp.estimate_tail_emb(head_emb, rel_emb)
             logits = torch.bmm(tail_emb, estimated_tail_emb.unsqueeze(-1)).squeeze(-1)             
-            # logits = batch_matmul(tail_emb, estimated_tail_emb.unsqueeze(-1)).squeeze()
-            # Handle batch size 1 case
-            if len(logits.shape) == 1:
-                logits = logits.unsqueeze(0)
-                
-            batch_scores = self.scaling_s_tail_prob(id_selected_edge, cur_edge_index, cur_edge_attr, qg, logits)
-            
-            if qg.node_index[cur_edge_index[0]].item() == 0:
-                update_node = cur_edge_index[1].item()
-            else:
-                update_node = cur_edge_index[0].item()
-
-            
+            # logits = batch_matmul(tail_emb, estimated_tail_emb.unsqueeze(-1)).squeeze()                
+            batch_scores = self.scaling_s_tail_prob(id_cur_edge, cur_edge_index, cur_edge_attr, qg, logits)            
             if torch.all(cur_edge_attr[:,1]).item():
                 batch_scores = 1 - batch_scores
                 
+            update_node = cur_edge_index[1].item()
             node2fuzzy_vec[update_node] = tnorm.conjunction(node2fuzzy_vec[update_node], batch_scores)
-            
             # Remove processed edges
-            ids_removed = torch.tensor([id_selected_edge, id_selected_edge+qg.edge_index.shape[1] // 2])
+            ids_removed = torch.tensor([id_cur_edge, id_cur_edge+qg.edge_index.shape[1] // 2])
             qg.preserved_edges[ids_removed] = False
-            # indicator_preserved = torch.ones(qg.edge_index.shape[1], dtype=torch.bool)
-            # indicator_preserved[ids_removed] = False
-            # qg.edge_index = qg.edge_index[:, indicator_preserved]
-            # qg.edge_attr = qg.edge_attr[:, indicator_preserved, :]
-            
         return qg, node2fuzzy_vec
     
     def remove_loop_edges(self, id_loop_edges, qg, node2fuzzy_vec, tnorm):
         for id_loop_edge in id_loop_edges[: len(id_loop_edges) // 2]:
             cur_edge_index = qg.edge_index[:, id_loop_edge]
             cur_edge_attr = qg.edge_attr[:, id_loop_edge, :]
-            loop_node = cur_edge_index[0].item()
 
             rel_emb = self.ex_nbp.get_relation_emb(cur_edge_attr[:, 0]) # is_inv is not necessary
             head_emb = self.get_node_emb(qg, 0, id_loop_edge)
@@ -589,6 +573,7 @@ class NS3(nn.Module, Reasoner):
             if torch.all(cur_edge_attr[:,1]).item():
                 atomic_truth_values = 1 - atomic_truth_values
             #Update fuzzy vectors
+            loop_node = cur_edge_index[0].item()
             node2fuzzy_vec[loop_node] = tnorm.conjunction(node2fuzzy_vec[loop_node], atomic_truth_values)
 
             # Remove processed edges
@@ -624,22 +609,21 @@ class NS3(nn.Module, Reasoner):
         ]
 
         batch_truth_values_list = []
-        for id_selected_edge in ids_selected_edge[: len(ids_selected_edge) // 2]:
+        for id_cur_edge in ids_selected_edge[: len(ids_selected_edge) // 2]:
             # Get edge data
-            cur_edge_index = qg.edge_index[:, id_selected_edge]
-            cur_edge_attr = qg.edge_attr[:, id_selected_edge, :]
+            cur_edge_index = qg.edge_index[:, id_cur_edge]
+            cur_edge_attr = qg.edge_attr[:, id_cur_edge, :]
             
             # Get embeddings
             rel_emb = self.ex_nbp.get_relation_emb(cur_edge_attr[:, 0])
-            head_emb = self.get_node_emb(qg, 0, id_selected_edge)
-            tail_emb = self.get_node_emb(qg, 1, id_selected_edge)
+            head_emb, tail_emb = self.get_node_emb(qg, 0, id_cur_edge), self.get_node_emb(qg, 1, id_cur_edge)
             
             # Compute truth values
             emb_t = self.ex_nbp.estimate_tail_emb(head_emb, rel_emb.unsqueeze(-2))
             logits = torch.bmm(emb_t, tail_emb.transpose(-1,-2))
-            _, atomic_truth_values = self.scaling_v_tail_prob(id_selected_edge, cur_edge_index, cur_edge_attr, qg, logits)
+            _, atomic_truth_values = self.scaling_v_tail_prob(id_cur_edge, cur_edge_index, cur_edge_attr, qg, logits)
             
-            if leaf_node == cur_edge_index[1]:
+            if leaf_node == cur_edge_index[1]: # Inverse edge ensure the leaf node is head node.
                 atomic_truth_values = atomic_truth_values.transpose(-1,-2)
                 
             if torch.all(cur_edge_attr[:, 1]).item():
@@ -648,14 +632,8 @@ class NS3(nn.Module, Reasoner):
             batch_truth_values_list.append(atomic_truth_values)
 
             # Remove processed edges
-            ids_removed = torch.tensor([id_selected_edge, id_selected_edge+qg.edge_index.shape[1] // 2])
+            ids_removed = torch.tensor([id_cur_edge, id_cur_edge + qg.edge_index.shape[1] // 2])
             qg.preserved_edges[ids_removed] = False
-
-            # indicator_preserved = torch.ones(qg.edge_index.shape[1], dtype=torch.bool)
-            # indicator_preserved[ids_removed] = False
-            # qg.edge_index = qg.edge_index[:, indicator_preserved]
-            # qg.edge_attr = qg.edge_attr[:, indicator_preserved, :]
-
         # Update fuzzy vectors
         batch_truth_values = tnorm_scorelist(batch_truth_values_list, tnorm.conjunction)
         batch_truth_values = torch.max(
@@ -688,11 +666,11 @@ class NS3(nn.Module, Reasoner):
         edges2truth_values = {}
 
         # Process each node in order
-        for id_node_e in ordering_e:
+        for id_cur_node in ordering_e:
             # Find connected edges
             indicator = torch.logical_or(
-                id_node_e == qg.edge_index[0,:],
-                id_node_e == qg.edge_index[1,:]
+                id_cur_node == qg.edge_index[0,:],
+                id_cur_node == qg.edge_index[1,:]
             )
             id_cur_edges = torch.nonzero(torch.logical_and(indicator, qg.preserved_edges), as_tuple=True)[0]
             cur_node_truth_values_list = []
@@ -701,42 +679,34 @@ class NS3(nn.Module, Reasoner):
             for id_cur_edge in id_cur_edges[:len(id_cur_edges) // 2].tolist():
                 # Get edge data
                 connected_node = (qg.edge_index[1][id_cur_edge].item() 
-                                if qg.edge_index[0][id_cur_edge].item() == id_node_e 
+                                if qg.edge_index[0][id_cur_edge].item() == id_cur_node 
                                 else qg.edge_index[0][id_cur_edge].item())
                 cur_edge_index = qg.edge_index[:, id_cur_edge]
                 cur_edge_attr = qg.edge_attr[:, id_cur_edge, :]
-                is_inv = cur_edge_index[1].item() == id_node_e
                 
                 # Get embeddings
-                rel_emb = self.ex_nbp.get_relation_emb(cur_edge_attr[:, 0], is_inv)
-                head_emb = self.get_node_emb(qg, 0, id_cur_edge)
-                tail_emb = self.get_node_emb(qg, 1, id_cur_edge)
-                
-
-                # head_emb = self.ex_nbp.get_entity_emb(qg.var_domain[id_node_e]['ranking2entity'])
-                # if connected_node in qg.var_assign:
-                #     tail_emb = self.ex_nbp.get_entity_emb(qg.var_assign[connected_node])
-                # else:
-                #     tail_emb = self.ex_nbp.get_entity_emb(qg.var_domain[connected_node]['ranking2entity'])
-                    
-                # Compute truth values
-                emb_t = self.ex_nbp.estimate_tail_emb(head_emb, rel_emb.unsqueeze(-2))
-                logits = torch.bmm(emb_t, tail_emb.transpose(-1,-2))
-                _, atomic_truth_values = self.scaling_v_tail_prob(id_cur_edge, cur_edge_index, cur_edge_attr, qg, logits)
-                
-                # Cache truth values
-                if is_inv:
-                    edges2truth_values[id_cur_edge] = atomic_truth_values.transpose(-1,-2)
+                if id_cur_edge  in edges2truth_values:
+                    atomic_truth_values = edges2truth_values[id_cur_edge]
                 else:
-                    edges2truth_values[id_cur_edge] = atomic_truth_values
+                    rel_emb = self.ex_nbp.get_relation_emb(cur_edge_attr[:, 0])
+                    head_emb, tail_emb  = self.get_node_emb(qg, 0, id_cur_edge), self.get_node_emb(qg, 1, id_cur_edge)
                     
+                    # Compute truth values
+                    emb_t = self.ex_nbp.estimate_tail_emb(head_emb, rel_emb.unsqueeze(-2))
+                    logits = torch.bmm(emb_t, tail_emb.transpose(-1,-2))
+                    _, atomic_truth_values = self.scaling_v_tail_prob(id_cur_edge, cur_edge_index, cur_edge_attr, qg, logits)
+                    # Cache truth values
+                    edges2truth_values[id_cur_edge] = atomic_truth_values.clone()
+                if cur_edge_index[1].item() == id_cur_node: # Inverse edge ensure the cur node is head node.
+                    atomic_truth_values = atomic_truth_values.transpose(-1,-2)
+
                 # Update truth values for unassigned nodes
                 if connected_node not in qg.var_assign:
                     atomic_truth_values = tnorm.conjunction(
                         atomic_truth_values,
-                        node2fuzzy_vec[connected_node].unsqueeze(-1)
+                        node2fuzzy_vec[connected_node].unsqueeze(-2)
                     )
-                    atomic_truth_values, _ = torch.max(atomic_truth_values, dim=-1, keepdim=True)
+                    atomic_truth_values, _ = torch.max(atomic_truth_values, dim=-2, keepdim=True)
 
                 # Handle negation
                 if torch.all(cur_edge_attr[:,1]).item():
@@ -750,8 +720,8 @@ class NS3(nn.Module, Reasoner):
             squeezed_topk_indices = topk_indices.squeeze(-2)
             
             # Update fuzzy vectors
-            node2fuzzy_vec[id_node_e] = torch.gather(
-                node2fuzzy_vec[id_node_e],
+            node2fuzzy_vec[id_cur_node] = torch.gather(
+                node2fuzzy_vec[id_cur_node],
                 dim=-1,
                 index=squeezed_topk_indices
             )
@@ -759,8 +729,8 @@ class NS3(nn.Module, Reasoner):
             # Update truth values for edges
             for id_cur_edge in id_cur_edges[:len(id_cur_edges) // 2].tolist():
                 head, tail = qg.edge_index[:, id_cur_edge].tolist()
-                connected_node = tail if head == id_node_e else head
-                dim = -1 if tail == id_node_e else -2
+                connected_node = tail if head == id_cur_node else head
+                dim = -1 if tail == id_cur_node else -2
                 
                 if connected_node in qg.var_assign:
                     edges2truth_values[id_cur_edge] = torch.gather(
@@ -769,7 +739,7 @@ class NS3(nn.Module, Reasoner):
                         index=squeezed_topk_indices.unsqueeze(dim)
                     ).squeeze()
                 else:#TODO:Fix this bug!
-                    assigned_indices = squeezed_topk_indices.unsqueeze(dim).expand(
+                    assigned_indices = squeezed_topk_indices.unsqueeze(-1).expand(
                         edges2truth_values[id_cur_edge].shape
                     )
                     edges2truth_values[id_cur_edge] = torch.gather(
@@ -780,11 +750,11 @@ class NS3(nn.Module, Reasoner):
                     
             # Update variable assignments
             batch_assigned_entity = torch.gather(
-                qg.var_domain[id_node_e]['ranking2entity'],
+                qg.var_domain[id_cur_node]['ranking2entity'],
                 dim=1,
                 index=squeezed_topk_indices
             )
-            qg.var_assign[id_node_e] = batch_assigned_entity.clone()
+            qg.var_assign[id_cur_node] = batch_assigned_entity.clone()
             
         # Combine remaining edges and fuzzy vectors
         id_remain_edges = torch.nonzero(qg.preserved_edges[:len(qg.preserved_edges)//2], as_tuple=True)[0].tolist()
@@ -847,17 +817,11 @@ class NS3(nn.Module, Reasoner):
             self.remove_loop_edges(id_loop_edges, qg, node2fuzzy_vec, tnorm)
 
         while qg.find_leaf_node():
-            # leaf_node_e = [leaf_node for leaf_node in qg.leaf_nodes if qg.node_index[leaf_node] == 1]
-            # leaf_node_f = [leaf_node for leaf_node in qg.leaf_nodes if qg.node_index[leaf_node] == 2]
-            # if len(leaf_node_e) > 0:
-            #     cur_leaf_node, adjacency_node = leaf_node_e[0], list(qg.leaf_nodes[leaf_node_e[0]])[0]
-            # else: #TODO
-            #     raise NotImplementedError
             cur_leaf_node = [leaf_node for leaf_node in qg.leaf_nodes][0]
             adjacency_node = list(qg.leaf_nodes[cur_leaf_node])[0]
             qg, node2fuzzy_vec = self.remove_leaf_node(qg, cur_leaf_node, adjacency_node, node2fuzzy_vec, tnorm)
             if cur_leaf_node == target_free_node:
-                target_free_node = adjacency_node
+                target_free_node = adjacency_node  #TODO: check this situation
                 qg.node_index[target_free_node] = 2
                 qg.var_assign[target_free_node] = qg.var_domain[target_free_node]['ranking2entity']
         if qg.preserved_edges.sum().item() > 0:
