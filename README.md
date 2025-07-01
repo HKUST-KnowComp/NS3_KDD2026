@@ -23,12 +23,11 @@ poetry update --lock
 ```
 
 Currently, we don't track the `poetry.lock` file in the early development stage
-```
 
 
 ### 1.2 Benchmark and data
 
-We provide our new sampled queries in the following link (https://drive.google.com/drive/folders/19Ps4yMv1QIvzkfihTReWO5VPuMzw8CaU?usp=share_link). Then, after unzipping the query data. an example data folder should look like this:
+We provide our new sampled queries in the following link (https://drive.google.com/file/d/1UrOMijvCL7OVqDQsYKYQ7ETV-u7nXENO/view?usp=sharing). Then, after unzipping the query data. an example data folder should look like this:
 ```
 data/KG&queries/
   - kgindex.json
@@ -78,6 +77,8 @@ In this structure:
 lmpnn-FB15K-237.ckpt refers to the LMPNN model.
 FB15K-237_best_valid.model corresponds to the knowledge graph embedding with a hypernetwork.
 cache_ada.pt contains the cached adaptive values.
+
+
 ## 3. Reproduce the result of the paper.
 
 We implement NLI using LMPNN and ComplEx as the backbone models. We also present options to cache the scaling values and parallelize the entire search process.
