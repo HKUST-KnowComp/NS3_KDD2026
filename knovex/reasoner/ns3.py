@@ -381,29 +381,6 @@ class NS3(nn.Module, Reasoner):
 
             return clamp_scores
             
-        # Non-cached version
-        to_scale = batch_logits.clone()
-        for i in range(batch_logits.shape[0]):
-            h_index = self.formula.term_grounded_entity_id_dict[atomic.head.name][i]
-            r_index = self.formula.pred_grounded_relation_id_dict[atomic.relation][i]
-            observed_t_list = observed_kg.hr2t[(h_index, r_index)]
-            
-            if 'e' in atomic.tail.name:
-                domain_list = var_domain[atomic.tail.name]['ranking2entity'][i].tolist()
-            else:
-                domain_list = var_assign[atomic.tail.name][i].tolist()
-                
-            selected_t_set = set(observed_t_list).intersection(set(domain_list))
-            id_rank = var_domain[atomic.tail.name]['entity2ranking'][i][list(selected_t_set)]
-            
-            to_do = torch.log(torch.exp(batch_logits[i][id_rank]).min()) if len(selected_t_set) else torch.logsumexp(batch_logits[i],-1)
-            scaled_tail_pro = torch.exp((batch_logits[i] - to_do) / 1)
-            clamp_batch_prob = torch.clamp(scaled_tail_pro, 0, 1)
-            clamp_batch_prob[id_rank] = 1
-            to_scale[i] = clamp_batch_prob
-
-        return to_scale
-
     def scaling_v_tail_prob(
         self,
         id_cur_edge: torch.Tensor,
@@ -454,31 +431,6 @@ class NS3(nn.Module, Reasoner):
             
             return scalings, clamp_scores
 
-        # Non-cached version
-        to_do = torch.logsumexp(batch_logits, -1)
-        batch_hs = var_domain[atomic.head.name]['ranking2entity'].tolist()
-        
-        for i, hs in enumerate(batch_hs):
-            for j, h in enumerate(hs):
-                r = self.formula.pred_grounded_relation_id_dict[atomic.relation][i]
-                observed_t_list = observed_kg.hr2t[(h, r)]
-                
-                if not observed_t_list:
-                    continue
-                    
-                domain_list = v_domain_list[i]
-                selected_t_set = set(observed_t_list).intersection(set(domain_list))
-                
-                if not selected_t_set:
-                    continue
-                    
-                id_rank = var_domain[atomic.tail.name]['entity2ranking'][i][list(selected_t_set)]
-                to_do[i][j] = torch.log(torch.exp(batch_logits[i][j][id_rank]).mean())
-                
-        to_scale_score = torch.exp((batch_logits - to_do.unsqueeze(-1)) / 1)
-        clamp_batch_prob = torch.clamp(to_scale_score, 0, 1)
-
-        return None, clamp_batch_prob
 
     def get_node_emb(self, qg: ConjQueryGraph, id_ht: int, id_cur_edge) -> torch.Tensor:
         """Get embedding for a node in the query graph.

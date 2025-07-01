@@ -1,21 +1,28 @@
-# NEURAL LOGICAL INDEX FOR FAST KNOWLEDGE GRAPH COMPLEX QUERY ANSWERING
-
-This repository is for implementation for the paper "NEURAL LOGICAL INDEX FOR FAST KNOWLEDGE GRAPH COMPLEX QUERY ANSWERING".
-
+# NS3 (Offical implementation)
 
 ## 1 Preparation
 
-### 1.1 Environment
+### 1.1 Dependency
 
-We have utilized a CSP solver provided in the python-constraint package, please install it by:
+We use `poerty` to manage the package
+
+To install poetry
+
 ```
-pip install python-constraint
+curl -sSL https://install.python-poetry.org | python3 -
 ```
 
-We have also utilized the pytorch-geometric and networkx package, please install it by:
+To install packages
 ```
-conda install pyg -c pyg
-conda install networkx
+poetry install
+```
+
+If your `poetry.lock` file is too old, use this.
+```
+poetry update --lock
+```
+
+Currently, we don't track the `poetry.lock` file in the early development stage
 ```
 
 
