@@ -12,6 +12,7 @@ The main components are:
 
 import logging
 import math
+import os.path as osp
 import numpy as np
 from typing import Optional, List, Dict, Tuple, Any
 from collections import defaultdict
@@ -59,15 +60,15 @@ DATASET_CONFIGS = {
             'eps': 0.1,
             'depth_shift': 0,
             'agg_func': 'sum',
-            'ckpt': 'pretrain/FB15K-237/lmpnn-FB15K-237.ckpt'
+            'ckpt': 'FB15K-237/lmpnn-FB15K-237.ckpt'
         },
         'complex': {
             'embedding_dim': 1000,
             'margin': 10,
             'scale': 1,
             'p': 1,
-            'ckpt': 'pretrain/FB15K-237/FB15k-237-model-rank-1000-epoch-100-1602508358.pt',
-            'ex_ckpt': '/home/wzfei/code/KGRRlib/pretrain/FB15K-237/FB15K-237_best_valid.model'
+            'ckpt': 'FB15K-237/FB15k-237-model-rank-1000-epoch-100-1602508358.pt',
+            'ex_ckpt': 'FB15K-237/FB15K-237_best_valid.model'
         }
     },
     'FB15K': {
@@ -77,15 +78,15 @@ DATASET_CONFIGS = {
             'eps': 0.1,
             'depth_shift': 0,
             'agg_func': 'sum',
-            'ckpt': 'pretrain/FB15K/lmpnn-FB15K.ckpt'
+            'ckpt': 'FB15K/lmpnn-FB15K.ckpt'
         },
         'complex': {
             'embedding_dim': 1000,
             'margin': 10,
             'scale': 1,
             'p': 1,
-            'ckpt': 'pretrain/FB15K/FB15k-model-rank-1000-epoch-100-1602520745.pt',
-            'ex_ckpt': 'pretrain/FB15K/FB15K_best_valid.model'
+            'ckpt': 'FB15K/FB15k-model-rank-1000-epoch-100-1602520745.pt',
+            'ex_ckpt': 'FB15K/FB15K_best_valid.model'
         }
     },
     'NELL': {
@@ -95,20 +96,18 @@ DATASET_CONFIGS = {
             'eps': 0.1,
             'depth_shift': 0,
             'agg_func': 'sum',
-            'ckpt': 'pretrain/NELL/lmpnn-NELL.ckpt'
+            'ckpt': 'NELL/lmpnn-NELL.ckpt'
         },
         'complex': {
             'embedding_dim': 1000,
             'margin': 10,
             'scale': 1,
             'p': 1,
-            'ckpt': 'pretrain/NELL/NELL-model-rank-1000-epoch-100-1602499096.pt',
-            'ex_ckpt': 'pretrain/NELL/NELL_best_valid.model'
+            'ckpt': 'NELL/NELL-model-rank-1000-epoch-100-1602499096.pt',
+            'ex_ckpt': 'NELL/NELL_best_valid.model'
         }
     }
 }
-
-CACHE_FOLDER = "/home/wzfei/code/KGRRlib/pretrain"
 
 
 def tnorm_scorelist(score_list, binary_tnorm):
@@ -144,6 +143,7 @@ class NS3(nn.Module, Reasoner):
         domain_size_x: int,
         domain_size_y: int, 
         kg_name: str,
+        cache_folder: str,
         kg: Optional[KnowledgeGraph] = None,
         cache: bool = True,
         **kwargs: Any
@@ -157,6 +157,7 @@ class NS3(nn.Module, Reasoner):
         self.domain_size_y = domain_size_y
         self.kg_name = kg_name
         self.kg = kg
+        self.cache_folder = cache_folder
         self.cache = cache
 
         # Load dataset specific configuration
@@ -185,7 +186,7 @@ class NS3(nn.Module, Reasoner):
         if self.config['complex']['ex_ckpt']:
             try:
                 state_dict = torch.load(
-                    self.config['complex']['ex_ckpt'],
+                    osp.join(self.cache_folder, self.config['complex']['ex_ckpt']),
                     map_location=self.device
                 )
                 self.ex_nbp.load_state_dict(state_dict)
@@ -209,7 +210,7 @@ class NS3(nn.Module, Reasoner):
             FileNotFoundError: If cache file not found when is_cached=True
             RuntimeError: If computation fails when is_cached=False
         """
-        cache_path = f"{CACHE_FOLDER}/{kg}/cache_ada.pt"
+        cache_path = osp.join(self.cache_folder, f"{kg}/cache_ada.pt")
 
         if is_cached:
             try:

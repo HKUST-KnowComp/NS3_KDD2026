@@ -22,7 +22,7 @@ torch.autograd.set_detect_anomaly(True)
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--sleep", type=int, default=0)
-parser.add_argument("--ckpt", type=str, default='/home/wzfei/code/KGRRlib/ckpt/FB15k-237/FIT/torch_0.01_0.001.ckpt')
+parser.add_argument("--ckpt", type=str, default='/home/wzfei/code/KGRRlib/pretrain')
 parser.add_argument("--batch_size", type=int, default=32)
 parser.add_argument("--cuda", type=int, default=0)
 parser.add_argument("--data_folder", type=str, default='data/KG&queries')
@@ -276,7 +276,7 @@ if __name__ == "__main__":
         cuda_device = torch.device('cuda:{}'.format(args.cuda))
     kg_index = KGIndex.load(osp.join(args.data_folder, f'{args.kg_name}/kgindex.json'))
     train_kg = KnowledgeGraph.create(triple_files=f"{args.data_folder}/{args.kg_name}/train_kg.tsv", kgindex=kg_index)
-    NS_model = NS3(cuda_device, dtype, domain_size_x=args.domain_size_x, domain_size_y=args.domain_size_y, kg = train_kg, kg_name=args.kg_name)
+    NS_model = NS3(cuda_device, dtype, domain_size_x=args.domain_size_x, domain_size_y=args.domain_size_y, kg = train_kg, cache_folder=args.ckpt, kg_name=args.kg_name)
     all_formula_data = pd.read_csv(osp.join(args.data_folder, 'DNF_EFO3_small_14_final.csv'))
     for i, row in tqdm(all_formula_data.iterrows(), total=len(all_formula_data)):
         formula_id = row['formula_id']

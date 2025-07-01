@@ -22,7 +22,6 @@ torch.autograd.set_detect_anomaly(True)
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--sleep", type=int, default=0)
-parser.add_argument("--ckpt", type=str, default='/home/wzfei/code/KGRRlib/ckpt/FB15k-237/FIT/torch_0.01_0.001.ckpt')
 parser.add_argument("--batch_size", type=int, default=10)
 parser.add_argument("--cuda", type=int, default=1)
 parser.add_argument("--data_folder", type=str, default='/home/wzfei/code/KGRRlib/data')
